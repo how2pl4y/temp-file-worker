@@ -576,7 +576,7 @@ export default {
     if (path === '/api/info' && request.method === 'GET') {
       const id = url.searchParams.get('id');
       if (!id) return json({ error: 'missing id' }, 400);
-      const meta = await env.META.get(`file:${id}`, 'json');
+      const meta = await env.FILES.get(`file:${id}`, 'json');
       if (!meta) return json({ error: 'not found' }, 404);
       return json({
         filename: meta.filename,
@@ -593,14 +593,14 @@ export default {
 
   // Cron cleanup
   async scheduled(event, env, ctx) {
-    const list = await env.META.list({ prefix: 'file:' });
+    const list = await env.FILES.list({ prefix: 'file:' });
     const now = Date.now();
     for (const key of list.keys) {
-      const meta = await env.META.get(key.name, 'json');
+      const meta = await env.FILES.get(key.name, 'json');
       if (!meta) continue;
       if (meta.expiresAt && new Date(meta.expiresAt).getTime() < now) {
         await env.BUCKET.delete(`files/${meta.id}`);
-        await env.META.delete(key.name);
+        await env.FILES.delete(key.name);
       }
     }
   },
@@ -638,11 +638,11 @@ async function handleAdminList(request, env) {
     return json({ error: '未授权' }, 401);
   }
   try {
-    const list = await env.META.list({ prefix: 'file:' });
+    const list = await env.FILES.list({ prefix: 'file:' });
     const origin = new URL(request.url).origin;
     const files = [];
     for (const key of list.keys) {
-      const meta = await env.META.get(key.name, 'json');
+      const meta = await env.FILES.get(key.name, 'json');
       if (!meta) continue;
       // skip expired
       if (meta.expiresAt && new Date(meta.expiresAt).getTime() < Date.now()) continue;
@@ -676,7 +676,7 @@ async function handleAdminDelete(request, env) {
       return json({ error: '无效 id' }, 400);
     }
     await env.BUCKET.delete(`files/${id}`);
-    await env.META.delete(`file:${id}`);
+    await env.FILES.delete(`file:${id}`);
     return json({ ok: true });
   } catch (err) {
     return json({ error: err.message || '删除失败' }, 500);
@@ -693,7 +693,7 @@ async function handleAdminUpdate(request, env) {
     if (!id || !/^[a-zA-Z0-9]+$/.test(id)) {
       return json({ error: '无效 id' }, 400);
     }
-    const meta = await env.META.get(`file:${id}`, 'json');
+    const meta = await env.FILES.get(`file:${id}`, 'json');
     if (!meta) return json({ error: '文件不存在' }, 404);
 
     let days = parseInt(body.days, 10);
@@ -714,7 +714,7 @@ async function handleAdminUpdate(request, env) {
     meta.downloads = downloads;
 
     const ttl = days > 0 ? days * 86400 + 3600 : undefined;
-    await env.META.put(`file:${id}`, JSON.stringify(meta), { expirationTtl: ttl });
+    await env.FILES.put(`file:${id}`, JSON.stringify(meta), { expirationTtl: ttl });
     return json({ ok: true, meta });
   } catch (err) {
     return json({ error: err.message || '更新失败' }, 500);
@@ -760,10 +760,10 @@ async function handleUpload(request, env) {
 
     if (!isAdmin) {
       const publicMaxFiles = parseInt(env.PUBLIC_MAX_FILES || '10', 10);
-      const list = await env.META.list({ prefix: 'file:' });
+      const list = await env.FILES.list({ prefix: 'file:' });
       let publicFileCount = 0;
       for (const key of list.keys) {
-        const meta = await env.META.get(key.name, 'json');
+        const meta = await env.FILES.get(key.name, 'json');
         if (!meta) continue;
         if (meta.expiresAt && new Date(meta.expiresAt).getTime() < Date.now()) continue;
         if (meta.isAdmin !== true) publicFileCount++;
@@ -832,7 +832,7 @@ async function handleUpload(request, env) {
       isAdmin: !!isAdmin,
     };
 
-    await env.META.put(`file:${id}`, JSON.stringify(meta), {
+    await env.FILES.put(`file:${id}`, JSON.stringify(meta), {
       expirationTtl: days > 0 ? days * 86400 + 3600 : undefined, // KV auto expire a bit later
     });
 
@@ -859,7 +859,7 @@ async function handleDownload(request, env, id) {
   }
 
   const metaKey = `file:${id}`;
-  const meta = await env.META.get(metaKey, 'json');
+  const meta = await env.FILES.get(metaKey, 'json');
   if (!meta) {
     return new Response('链接不存在或已失效', { status: 404 });
   }
@@ -867,20 +867,20 @@ async function handleDownload(request, env, id) {
   // check expiry
   if (meta.expiresAt && new Date(meta.expiresAt).getTime() < Date.now()) {
     await env.BUCKET.delete(`files/${id}`);
-    await env.META.delete(metaKey);
+    await env.FILES.delete(metaKey);
     return new Response('链接已过期', { status: 410 });
   }
 
   // check download count
   if (meta.maxDownloads > 0 && meta.downloads >= meta.maxDownloads) {
     await env.BUCKET.delete(`files/${id}`);
-    await env.META.delete(metaKey);
+    await env.FILES.delete(metaKey);
     return new Response('下载次数已用尽', { status: 410 });
   }
 
   const obj = await env.BUCKET.get(`files/${id}`);
   if (!obj) {
-    await env.META.delete(metaKey);
+    await env.FILES.delete(metaKey);
     return new Response('文件不存在', { status: 404 });
   }
 
@@ -889,7 +889,7 @@ async function handleDownload(request, env, id) {
   const remainingTtl = meta.expiresAt
     ? Math.max(60, Math.floor((new Date(meta.expiresAt).getTime() - Date.now()) / 1000) + 3600)
     : undefined;
-  await env.META.put(metaKey, JSON.stringify(meta), { expirationTtl: remainingTtl });
+  await env.FILES.put(metaKey, JSON.stringify(meta), { expirationTtl: remainingTtl });
 
   // if this was the last allowed download, schedule cleanup
   if (meta.maxDownloads > 0 && meta.downloads >= meta.maxDownloads) {

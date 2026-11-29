@@ -21,19 +21,19 @@
 
 ### 1. 准备 Cloudflare 资源
 
+首次部署时，创建 R2 桶 `temp-share`，并在 Cloudflare 控制台的 **Workers KV** 页面创建名为 `TEMPFILES` 的命名空间。已有这些资源时直接复用。
+
 ```bash
 # 登录
 npx wrangler login
 
 # 创建 R2 桶
 npx wrangler r2 bucket create temp-share
-
-# 创建 KV 命名空间
-npx wrangler kv namespace create META
-# 记下输出的 id，填入 wrangler.toml
 ```
 
 ### 2. 配置 `wrangler.toml`
+
+Worker 通过 `env.FILES` 访问 `TEMPFILES`。项目已配置 `TEMPFILES` 的命名空间 ID。部署到其他账号时，将 `id` 替换为该账号下 `TEMPFILES` 的 ID。
 
 ```toml
 name = "cf-temp-share"
@@ -45,8 +45,8 @@ binding = "BUCKET"
 bucket_name = "temp-share"
 
 [[kv_namespaces]]
-binding = "META"
-id = "你的_KV_NAMESPACE_ID"   # ← 替换
+binding = "FILES"
+id = "3a18e850fb9a44d2b2e54cfd44fb51bf"
 
 [triggers]
 crons = ["0 * * * *"]         # 每小时清理过期
@@ -67,6 +67,8 @@ npx wrangler secret put ADMIN_PASSWORD
 
 ### 4. 部署
 
+如果从旧 KV 命名空间切换且需要保留现有下载链接，请在部署前把对应的文件元数据迁移到 `TEMPFILES`。切换绑定时，旧 KV 数据不会自动迁移。
+
 ```bash
 npx wrangler deploy
 ```
@@ -81,7 +83,7 @@ npx wrangler deploy
 1. 把本仓库推到 GitHub
 2. Cloudflare Dashboard → Workers & Pages → 创建 → Connect to Git
 3. 选择仓库，构建命令留空，输出目录留空（直接用 Worker）
-4. 在设置里绑定 R2、KV，并添加 Secret `ADMIN_PASSWORD`
+4. 确认 Worker 的绑定中，R2 的变量名为 `BUCKET`，桶为 `temp-share`，KV 的变量名为 `FILES`，命名空间为 `TEMPFILES`。添加 Secret `ADMIN_PASSWORD`。
 
 > 若使用 Pages + Worker 绑定，请按 Cloudflare 文档把 R2/KV 绑定到对应 Worker。
 

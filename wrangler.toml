@@ -8,10 +8,10 @@ compatibility_flags = ["nodejs_compat"]
 binding = "BUCKET"
 bucket_name = "temp-share"
 
-# KV for metadata - create: wrangler kv namespace create META
+# KV namespace TEMPFILES for file metadata
 [[kv_namespaces]]
-binding = "META"
-id = "5dc1bc094f9a4d2aba38cbdbe94090df"  # replace after creating
+binding = "FILES"
+id = "3a18e850fb9a44d2b2e54cfd44fb51bf"
 
 # Optional: cron for cleanup every hour
 [triggers]
