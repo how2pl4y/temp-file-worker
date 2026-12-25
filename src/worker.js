@@ -1,3 +1,5 @@
+import { create1017Key, AuthError } from "./1017k.js";
+
 /**
  * Cloudflare Temp File Share
  * Workers + R2 + KV
@@ -89,7 +91,7 @@ const HTML_PUBLIC = `<!DOCTYPE html>
       <div class="progress" id="prog"><div id="bar"></div></div>
     </form>
     <div class="result" id="result"></div>
-    <div class="admin-link"><a href="/admin">管理后台</a></div>
+    <div class="admin-link"><a href="/admin">管理后台 · 1017K 统一通行证</a></div>
     </div>
   </div>
   <script>
@@ -193,9 +195,6 @@ const HTML_ADMIN = `<!DOCTYPE html>
     .progress { height:3px; background:var(--border); border-radius:2px; margin-top:0.7rem; overflow:hidden; display:none; }
     .progress > div { height:100%; background:var(--accent); width:0%; transition:width .15s; }
     .err { color:var(--err); } .ok { color:var(--ok); }
-    .login { max-width:340px; margin:0 auto; }
-    .login h1 { margin-bottom:20px; }
-    .login .sub { margin-bottom:1.1rem; }
     table { width:100%; border-collapse:collapse; font-size:0.84rem; }
     th, td { text-align:left; padding:0.65rem 0.45rem; border-bottom:1px solid var(--border); vertical-align:middle; }
     th { color:var(--muted); font-weight:500; font-size:0.75rem; text-transform:uppercase; letter-spacing:0.03em; }
@@ -221,17 +220,7 @@ const HTML_ADMIN = `<!DOCTYPE html>
 </head>
 <body>
   <div class="wrap">
-    <div id="loginBox" class="card login">
-      <h1>管理后台</h1>
-      
-      <form id="loginForm">
-        <label>管理员密码</label>
-        <input type="password" id="pwd" autocomplete="current-password" autofocus />
-        <button type="submit" id="loginBtn" style="width:100%">登录</button>
-      </form>
-    </div>
-
-    <div id="mainBox" style="display:none">
+    <div id="mainBox">
       <div class="topbar">
         <div>
           <h1>管理后台</h1>
@@ -239,6 +228,7 @@ const HTML_ADMIN = `<!DOCTYPE html>
         </div>
         <div style="display:flex;gap:0.5rem;align-items:center">
           <a href="/">← 前台</a>
+          <a href="/auth/account" id="accountLink">1017K 账号</a>
           <button type="button" class="ghost" id="logoutBtn" style="width:auto;padding:0.32rem 0.65rem;font-size:0.78rem">退出</button>
         </div>
       </div>
@@ -313,37 +303,46 @@ const HTML_ADMIN = `<!DOCTYPE html>
   </div>
 
   <script>
-    let token = localStorage.getItem('admin_token') || '';
-    const loginBox = document.getElementById('loginBox');
-    const mainBox = document.getElementById('mainBox');
     const editModal = document.getElementById('editModal');
+    try { localStorage.removeItem('admin_token'); } catch {}
 
-    function showMain() {
-      loginBox.style.display = 'none';
-      mainBox.style.display = 'block';
-      switchTab('list');
-      loadList();
+    function errorMessage(data, fallback) {
+      return typeof data.error === 'string' ? data.error : data.error?.message || fallback;
     }
-    if (token) showMain();
 
-    async function doLogin() {
-      const pwd = document.getElementById('pwd').value;
-      if (!pwd) return;
-      const r = await fetch('/api/admin/login', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ password: pwd }) });
-      const d = await r.json();
-      if (!r.ok) { alert(d.error || '登录失败'); return; }
-      token = d.token;
-      localStorage.setItem('admin_token', token);
-      showMain();
+    async function csrfToken() {
+      const response = await fetch('/auth/csrf', { cache: 'no-store' });
+      const data = await response.json();
+      if (!response.ok) throw new Error(errorMessage(data, '身份验证失败'));
+      return data.data.csrfToken;
     }
-    document.getElementById('loginForm').addEventListener('submit', (e) => { e.preventDefault(); doLogin(); });
 
-    document.getElementById('logoutBtn').onclick = () => {
-      token = '';
-      localStorage.removeItem('admin_token');
-      mainBox.style.display = 'none';
-      loginBox.style.display = 'block';
-      document.getElementById('pwd').focus();
+    async function authenticatedPost(path, body) {
+      const headers = { 'X-CSRF-Token': await csrfToken() };
+      if (body !== undefined) headers['Content-Type'] = 'application/json';
+      const response = await fetch(path, {
+        method: 'POST', headers,
+        body: body === undefined ? undefined : JSON.stringify(body)
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(errorMessage(data, '操作失败'));
+      return data;
+    }
+
+    fetch('/auth/me', { cache: 'no-store' }).then(async response => {
+      if (response.ok) {
+        const { data } = await response.json();
+        document.getElementById('accountLink').textContent = '@' + data.user.username;
+      }
+    }).catch(() => {});
+
+    document.getElementById('logoutBtn').onclick = async () => {
+      try {
+        await authenticatedPost('/auth/logout');
+        location.assign('/');
+      } catch (error) {
+        alert(error.message);
+      }
     };
 
     function switchTab(name) {
@@ -381,9 +380,9 @@ const HTML_ADMIN = `<!DOCTYPE html>
       empty.style.display = 'none';
       count.textContent = '加载中…';
       try {
-        const r = await fetch('/api/admin/list', { headers: { Authorization: 'Bearer ' + token } });
+        const r = await fetch('/api/admin/list', { cache: 'no-store' });
         const d = await r.json();
-        if (!r.ok) throw new Error(d.error || '加载失败');
+        if (!r.ok) throw new Error(errorMessage(d, '加载失败'));
         const files = d.files || [];
         count.textContent = '共 ' + files.length + ' 个文件';
         if (!files.length) { empty.style.display = 'block'; return; }
@@ -437,27 +436,27 @@ const HTML_ADMIN = `<!DOCTYPE html>
       const days = parseInt(document.getElementById('editDays').value, 10);
       const maxDownloads = parseInt(document.getElementById('editMax').value, 10);
       const downloads = parseInt(document.getElementById('editDl').value, 10);
-      const r = await fetch('/api/admin/update', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-        body: JSON.stringify({ id, days: isNaN(days) ? 0 : days, maxDownloads: isNaN(maxDownloads) ? 0 : maxDownloads, downloads: isNaN(downloads) ? 0 : downloads })
-      });
-      const d = await r.json();
-      if (!r.ok) { alert(d.error || '保存失败'); return; }
-      editModal.classList.remove('show');
-      loadList();
+      try {
+        await authenticatedPost('/api/admin/update', {
+          id, days: isNaN(days) ? 0 : days,
+          maxDownloads: isNaN(maxDownloads) ? 0 : maxDownloads,
+          downloads: isNaN(downloads) ? 0 : downloads
+        });
+        editModal.classList.remove('show');
+        loadList();
+      } catch (error) {
+        alert(error.message);
+      }
     });
 
     async function delFile(id) {
       if (!confirm('确定删除此文件？')) return;
-      const r = await fetch('/api/admin/delete', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-        body: JSON.stringify({ id })
-      });
-      const d = await r.json();
-      if (!r.ok) { alert(d.error || '删除失败'); return; }
-      loadList();
+      try {
+        await authenticatedPost('/api/admin/delete', { id });
+        loadList();
+      } catch (error) {
+        alert(error.message);
+      }
     }
 
     document.getElementById('refreshBtn').onclick = loadList;
@@ -484,7 +483,7 @@ const HTML_ADMIN = `<!DOCTYPE html>
       try {
         const xhr = new XMLHttpRequest();
         xhr.open('POST', '/api/upload');
-        xhr.setRequestHeader('Authorization', 'Bearer ' + token);
+        xhr.setRequestHeader('X-CSRF-Token', await csrfToken());
         xhr.upload.onprogress = (ev) => { if (ev.lengthComputable) bar.style.width = Math.round(ev.loaded/ev.total*100)+'%'; };
         const res = await new Promise((resolve, reject) => {
           xhr.onload = () => resolve({ status: xhr.status, body: xhr.responseText });
@@ -492,7 +491,7 @@ const HTML_ADMIN = `<!DOCTYPE html>
           xhr.send(fd);
         });
         const data = JSON.parse(res.body);
-        if (res.status !== 200) throw new Error(data.error || '失败');
+        if (res.status !== 200) throw new Error(errorMessage(data, '失败'));
         result.className = 'result show ok';
         result.innerHTML = '成功<br><a href="' + data.url + '" target="_blank">' + data.url + '</a><br>过期: ' + (data.expiresAt || '永不') + ' · 次数: ' + (data.maxDownloads || '无限');
         document.getElementById('file').value = '';
@@ -504,6 +503,7 @@ const HTML_ADMIN = `<!DOCTYPE html>
         setTimeout(() => prog.style.display='none', 400);
       }
     });
+    loadList();
   </script>
 </body>
 </html>`;
@@ -511,7 +511,7 @@ const HTML_ADMIN = `<!DOCTYPE html>
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
+    headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' },
   });
 }
 
@@ -522,16 +522,37 @@ function randomId(len = 12) {
   return Array.from(arr, (b) => chars[b % chars.length]).join('');
 }
 
-async function hashPassword(pw) {
-  const data = new TextEncoder().encode(pw);
-  const hash = await crypto.subtle.digest('SHA-256', data);
-  return Array.from(new Uint8Array(hash)).map((b) => b.toString(16).padStart(2, '0')).join('');
+function authUnavailable() {
+  return json({ error: '1017K 认证服务暂不可用' }, 503);
+}
+
+async function requireAdmin(request, env, mode = 'api') {
+  try {
+    const key = create1017Key(env);
+    const guard = await key.requireUser(request, { role: 'admin', mode });
+    if (!guard.ok) return guard.response;
+    if (request.method !== 'GET' && !(await key.verifyCsrf(request))) {
+      return key.errorResponse(new AuthError('forbidden'));
+    }
+    return null;
+  } catch {
+    return authUnavailable();
+  }
 }
 
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname;
+
+    if (path.startsWith('/auth/')) {
+      try {
+        const response = await create1017Key(env).handle(request);
+        if (response) return response;
+      } catch {
+        return authUnavailable();
+      }
+    }
 
     // CORS preflight
     if (request.method === 'OPTIONS') {
@@ -548,8 +569,12 @@ export default {
     if (path === '/' || path === '') {
       return new Response(HTML_PUBLIC, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
     }
-    if (path === '/admin') {
-      return new Response(HTML_ADMIN, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+    if (path === '/admin' && request.method === 'GET') {
+      const denied = await requireAdmin(request, env, 'page');
+      if (denied) return denied;
+      return new Response(HTML_ADMIN, {
+        headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+      });
     }
 
     // Download
@@ -561,16 +586,20 @@ export default {
     if (path === '/api/upload' && request.method === 'POST') {
       return handleUpload(request, env);
     }
-    if (path === '/api/admin/login' && request.method === 'POST') {
-      return handleAdminLogin(request, env);
-    }
+
     if (path === '/api/admin/list' && request.method === 'GET') {
+      const denied = await requireAdmin(request, env);
+      if (denied) return denied;
       return handleAdminList(request, env);
     }
     if (path === '/api/admin/delete' && request.method === 'POST') {
+      const denied = await requireAdmin(request, env);
+      if (denied) return denied;
       return handleAdminDelete(request, env);
     }
     if (path === '/api/admin/update' && request.method === 'POST') {
+      const denied = await requireAdmin(request, env);
+      if (denied) return denied;
       return handleAdminUpdate(request, env);
     }
     if (path === '/api/info' && request.method === 'GET') {
@@ -606,37 +635,7 @@ export default {
   },
 };
 
-async function handleAdminLogin(request, env) {
-  try {
-    const { password } = await request.json();
-    const expected = env.ADMIN_PASSWORD;
-    if (!expected) return json({ error: 'ADMIN_PASSWORD not configured' }, 500);
-    if (password !== expected) return json({ error: '密码错误' }, 401);
-    // simple token = hash of password + day
-    const day = Math.floor(Date.now() / 86400000);
-    const token = await hashPassword(expected + ':' + day);
-    return json({ token });
-  } catch {
-    return json({ error: 'bad request' }, 400);
-  }
-}
-
-async function verifyAdmin(request, env) {
-  const auth = request.headers.get('Authorization') || '';
-  if (!auth.startsWith('Bearer ')) return false;
-  const token = auth.slice(7);
-  const expected = env.ADMIN_PASSWORD;
-  if (!expected) return false;
-  const day = Math.floor(Date.now() / 86400000);
-  const valid = await hashPassword(expected + ':' + day);
-  // also accept previous day for timezone edge
-  return token === valid;
-}
-
 async function handleAdminList(request, env) {
-  if (!(await verifyAdmin(request, env))) {
-    return json({ error: '未授权' }, 401);
-  }
   try {
     const list = await env.FILES.list({ prefix: 'file:' });
     const origin = new URL(request.url).origin;
@@ -667,9 +666,6 @@ async function handleAdminList(request, env) {
 }
 
 async function handleAdminDelete(request, env) {
-  if (!(await verifyAdmin(request, env))) {
-    return json({ error: '未授权' }, 401);
-  }
   try {
     const { id } = await request.json();
     if (!id || !/^[a-zA-Z0-9]+$/.test(id)) {
@@ -684,9 +680,6 @@ async function handleAdminDelete(request, env) {
 }
 
 async function handleAdminUpdate(request, env) {
-  if (!(await verifyAdmin(request, env))) {
-    return json({ error: '未授权' }, 401);
-  }
   try {
     const body = await request.json();
     const { id } = body;
@@ -734,8 +727,11 @@ async function handleUpload(request, env) {
       return json({ error: '未选择文件' }, 400);
     }
 
-    const isAdminFlag = form.get('admin') === '1';
-    const isAdmin = isAdminFlag && (await verifyAdmin(request, env));
+    const isAdmin = form.get('admin') === '1';
+    if (isAdmin) {
+      const denied = await requireAdmin(request, env);
+      if (denied) return denied;
+    }
 
     const maxSize = parseInt(env.MAX_FILE_SIZE || '104857600', 10);
     if (file.size > maxSize) {

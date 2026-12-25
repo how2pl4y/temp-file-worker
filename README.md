@@ -3,7 +3,7 @@
 基于 **Cloudflare Workers + R2 + KV** 的轻量临时文件分享服务。
 
 - 前台 `/`：单文件上传，限制 **最多 10 个文件 / 100MB / 最多 7 天 / 最多 10 次下载**
-- 后台 `/admin`：密码登录后无有效期与次数限制（仍受 CF Free 请求体 100MB 限制）
+- 后台 `/admin`：通过 1017K 统一通行证登录并获得本应用 admin 角色后无有效期与次数限制（仍受 CF Free 请求体 100MB 限制）
 - 文件存 R2，元数据存 KV，定时清理过期文件
 - 纯前端 + 单 Worker，无构建步骤，适合直接绑定 GitHub 仓库部署
 
@@ -36,9 +36,13 @@ npx wrangler r2 bucket create temp-share
 Worker 通过 `env.FILES` 访问 `TEMPFILES`。项目已配置 `TEMPFILES` 的命名空间 ID。部署到其他账号时，将 `id` 替换为该账号下 `TEMPFILES` 的 ID。
 
 ```toml
-name = "cf-temp-share"
+name = "temp-file-worker"
 main = "src/worker.js"
 compatibility_date = "2024-09-23"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+preview_urls = true
+routes = [{ pattern = "temp.10171017.xyz", custom_domain = true }]
 
 [[r2_buckets]]
 binding = "BUCKET"
@@ -48,22 +52,43 @@ bucket_name = "temp-share"
 binding = "FILES"
 id = "3a18e850fb9a44d2b2e54cfd44fb51bf"
 
+[[services]]
+binding = "AUTH"
+service = "1017-key"
+entrypoint = "AuthService"
+
 [triggers]
 crons = ["0 * * * *"]         # 每小时清理过期
 
 [vars]
+APP_ID = "temp-file-worker"
+APP_ORIGIN = "https://temp.10171017.xyz"
+AUTH_ORIGIN = "https://key.10171017.xyz"
 MAX_FILE_SIZE = "104857600"
 PUBLIC_MAX_DAYS = "7"
 PUBLIC_MAX_DOWNLOADS = "10"
 PUBLIC_MAX_FILES = "10"
 ```
 
-### 3. 设置管理员密码
+### 3. 配置 1017K 统一通行证
+
+业务 Worker 与认证中心必须在同一 Cloudflare 账户。认证中心登记以下应用信息，并启用应用、按需授予用户 `admin` 角色（无额外权限项）。
+
+| 字段 | 值 |
+|------|-----|
+| 应用 ID | `temp-file-worker` |
+| 显示名称 | 临时文件分享 |
+| 服务地址 | https://temp.10171017.xyz/ |
+| 回调地址 | https://temp.10171017.xyz/auth/callback |
+
+将认证中心登记时生成的 32 字节 base64url 密钥及业务端独立生成的事务密钥写入 Worker Secret。
 
 ```bash
-npx wrangler secret put ADMIN_PASSWORD
-# 输入你的密码
+npx wrangler secret put APP_SECRET
+npx wrangler secret put TX_SECRET
 ```
+
+服务端 SDK `src/1017k.js` 取自 1017K 提交 `c4abf1990a2ea552e8184321233deb059ee02667`。管理页面和所有管理 API 均要求应用角色 `admin`，管理写入及退出操作还要求同源 CSRF 令牌。升级后可删除旧的 `ADMIN_PASSWORD` Secret。
 
 ### 4. 部署
 
@@ -75,15 +100,15 @@ npx wrangler deploy
 
 部署成功后访问：
 
-- 前台：`https://cf-temp-share.<你的子域>.workers.dev/`
-- 管理：`https://cf-temp-share.<你的子域>.workers.dev/admin`
+- 前台：`https://temp.10171017.xyz/`
+- 管理：`https://temp.10171017.xyz/admin`
 
 ### 5. 绑定 GitHub 仓库（可选）
 
 1. 把本仓库推到 GitHub
 2. Cloudflare Dashboard → Workers & Pages → 创建 → Connect to Git
 3. 选择仓库，构建命令留空，输出目录留空（直接用 Worker）
-4. 确认 Worker 的绑定中，R2 的变量名为 `BUCKET`，桶为 `temp-share`，KV 的变量名为 `FILES`，命名空间为 `TEMPFILES`。添加 Secret `ADMIN_PASSWORD`。
+4. 确认 Worker 的绑定中，R2 的变量名为 `BUCKET`，桶为 `temp-share`，KV 的变量名为 `FILES`，命名空间为 `TEMPFILES`。确认 AUTH Service Binding 指向 `1017-key` 的 `AuthService`，并配置 `APP_SECRET` 和 `TX_SECRET`。
 
 > 若使用 Pages + Worker 绑定，请按 Cloudflare 文档把 R2/KV 绑定到对应 Worker。
 
@@ -94,11 +119,7 @@ npx wrangler deploy
 npx wrangler dev
 ```
 
-本地开发时 `ADMIN_PASSWORD` 可在 `.dev.vars` 中设置：
-
-```
-ADMIN_PASSWORD=your-dev-password
-```
+本地认证测试需连接测试认证中心，配置独立应用登记、HTTPS origin、AUTH Service Binding 及 `.dev.vars` 中的两个测试 Secret。公开上传可使用本地 R2/KV 模拟。
 
 ## API 简述
 
@@ -107,7 +128,13 @@ ADMIN_PASSWORD=your-dev-password
 | GET | `/` | 公开上传页面 |
 | GET | `/admin` | 管理上传页面 |
 | POST | `/api/upload` | 上传文件（multipart） |
-| POST | `/api/admin/login` | 管理员登录，返回 token |
+| GET | `/auth/login` | 1017K 登录跳转 |
+| GET | `/auth/callback` | 认证中心回调 |
+| GET | `/auth/csrf` | 获取当前会话的 CSRF 令牌 |
+| POST | `/auth/logout` | 退出本应用 |
+| GET | `/api/admin/list` | 管理文件列表 |
+| POST | `/api/admin/update` | 更新文件属性 |
+| POST | `/api/admin/delete` | 删除文件 |
 | GET | `/d/:id` | 下载文件 |
 | GET | `/api/info?id=` | 查询文件元信息 |
 
@@ -116,7 +143,7 @@ ADMIN_PASSWORD=your-dev-password
 - `file`：文件
 - `days`：有效天数
 - `maxDownloads`：最大下载次数
-- `admin=1` + `Authorization: Bearer <token>`：管理上传
+- `admin=1`：请求管理上传，需要有效的 1017K admin 会话及 `X-CSRF-Token` 请求头
 
 ## 目录结构
 
@@ -125,6 +152,7 @@ ADMIN_PASSWORD=your-dev-password
 ├── README.md
 ├── wrangler.toml
 └── src
+    ├── 1017k.js
     └── worker.js
 ```
 
