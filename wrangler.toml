@@ -26,6 +26,12 @@ binding = "AUTH"
 service = "1017-key"
 entrypoint = "AuthService"
 
+# 浏览器 SDK 作为文本模块随 Worker 发布，并由同源路由返回。
+[[rules]]
+type = "Text"
+globs = ["**/1017k-ui.js"]
+fallthrough = true
+
 [vars]
 APP_ID = "temp-file-worker"
 APP_ORIGIN = "https://temp.10171017.xyz"

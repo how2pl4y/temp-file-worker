@@ -1,4 +1,5 @@
 import { create1017Key, AuthError } from "./1017k.js";
+import accountUI from "./assets/1017k-ui.js";
 
 /**
  * Cloudflare Temp File Share
@@ -13,6 +14,7 @@ const HTML_PUBLIC = `<!DOCTYPE html>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>临时文件分享</title>
+  <script type="module" src="/assets/1017k-ui.js"></script>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     :root { color-scheme: dark; }
@@ -57,7 +59,7 @@ const HTML_PUBLIC = `<!DOCTYPE html>
     .hint { font-size:12px; color:#666; margin-top:6px; }
     .err { color:#ff7070; }
     .ok { color:#8fd18f; }
-    .admin-link { text-align:center; margin-top:20px; padding-top:16px; border-top:1px solid #242424; }
+    .admin-link { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px; margin-top:20px; padding-top:16px; border-top:1px solid #242424; }
     .admin-link a { color:#777; font-size:13px; text-decoration:none; }
     .admin-link a:hover { color:#ddd; }
   </style>
@@ -91,7 +93,10 @@ const HTML_PUBLIC = `<!DOCTYPE html>
       <div class="progress" id="prog"><div id="bar"></div></div>
     </form>
     <div class="result" id="result"></div>
-    <div class="admin-link"><a href="/admin">管理后台 · 1017K 统一通行证</a></div>
+    <div class="admin-link">
+      <a href="/admin">管理后台</a>
+      <key1017-account theme="dark" return-to="/admin"></key1017-account>
+    </div>
     </div>
   </div>
   <script>
@@ -167,6 +172,7 @@ const HTML_ADMIN = `<!DOCTYPE html>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>管理后台</title>
+  <script type="module" src="/assets/1017k-ui.js"></script>
   <style>
     :root { --bg:#000; --card:#0b0b0b; --text:#f2f2f2; --muted:#8a8a8a; --accent:#fff; --border:#202020; --ok:#3dd68c; --err:#ff6b6b; --danger:#e74c3c; --input:#0e1117; }
     * { box-sizing: border-box; margin:0; padding:0; }
@@ -202,7 +208,7 @@ const HTML_ADMIN = `<!DOCTYPE html>
     .actions button { padding:0.28rem 0.5rem; font-size:0.72rem; width:auto; }
     .meta { color:var(--muted); font-size:0.72rem; }
     .empty { color:var(--muted); text-align:center; padding:2rem 1rem; font-size:0.9rem; }
-    .topbar { display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:1rem; flex-wrap:wrap; gap:0.6rem; }
+    .topbar { display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem; flex-wrap:wrap; gap:0.6rem; }
     .topbar a { color:var(--muted); font-size:0.85rem; text-decoration:none; }
     .topbar a:hover { color:var(--text); }
     .modal-bg { position:fixed; inset:0; background:rgba(0,0,0,.55); display:none; align-items:center; justify-content:center; z-index:50; padding:1rem; }
@@ -228,8 +234,7 @@ const HTML_ADMIN = `<!DOCTYPE html>
         </div>
         <div style="display:flex;gap:0.5rem;align-items:center">
           <a href="/">← 前台</a>
-          <a href="/auth/account" id="accountLink">1017K 账号</a>
-          <button type="button" class="ghost" id="logoutBtn" style="width:auto;padding:0.32rem 0.65rem;font-size:0.78rem">退出</button>
+          <key1017-account theme="dark" return-to="/admin"></key1017-account>
         </div>
       </div>
 
@@ -328,22 +333,6 @@ const HTML_ADMIN = `<!DOCTYPE html>
       if (!response.ok) throw new Error(errorMessage(data, '操作失败'));
       return data;
     }
-
-    fetch('/auth/me', { cache: 'no-store' }).then(async response => {
-      if (response.ok) {
-        const { data } = await response.json();
-        document.getElementById('accountLink').textContent = '@' + data.user.username;
-      }
-    }).catch(() => {});
-
-    document.getElementById('logoutBtn').onclick = async () => {
-      try {
-        await authenticatedPost('/auth/logout');
-        location.assign('/');
-      } catch (error) {
-        alert(error.message);
-      }
-    };
 
     function switchTab(name) {
       document.querySelectorAll('.tabs button').forEach(b => {
@@ -508,6 +497,33 @@ const HTML_ADMIN = `<!DOCTYPE html>
 </body>
 </html>`;
 
+const HTML_SIGNED_OUT = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>已退出 · 临时文件分享</title>
+  <script type="module" src="/assets/1017k-ui.js"></script>
+  <style>
+    :root { color-scheme: dark; }
+    body { margin:0; font:16px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; background:#0a0a0a; color:#f2f2f2; min-height:100vh; display:grid; place-items:center; padding:20px; box-sizing:border-box; }
+    main { max-width:420px; background:#111; border:1px solid #242424; padding:28px; border-radius:12px; }
+    h1 { font-size:22px; margin:0 0 24px; }
+    nav { display:flex; flex-wrap:wrap; align-items:center; gap:16px; }
+    a { color:#ddd; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>已退出临时文件分享</h1>
+    <nav>
+      <a href="/">返回前台</a>
+      <key1017-login-button theme="dark" return-to="/admin"></key1017-login-button>
+    </nav>
+  </main>
+</body>
+</html>`;
+
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
@@ -565,7 +581,23 @@ export default {
       });
     }
 
+    // The same-origin account component is shipped with the matching server SDK.
+    if (path === '/assets/1017k-ui.js' && request.method === 'GET') {
+      return new Response(accountUI, {
+        headers: {
+          'Content-Type': 'application/javascript; charset=utf-8',
+          'X-Content-Type-Options': 'nosniff',
+          'Cache-Control': 'no-cache',
+        },
+      });
+    }
+
     // Pages
+    if (path === '/signed-out' && request.method === 'GET') {
+      return new Response(HTML_SIGNED_OUT, {
+        headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+      });
+    }
     if (path === '/' || path === '') {
       return new Response(HTML_PUBLIC, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
     }

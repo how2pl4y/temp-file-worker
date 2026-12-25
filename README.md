@@ -60,6 +60,11 @@ entrypoint = "AuthService"
 [triggers]
 crons = ["0 * * * *"]         # 每小时清理过期
 
+[[rules]]
+type = "Text"
+globs = ["**/1017k-ui.js"]
+fallthrough = true
+
 [vars]
 APP_ID = "temp-file-worker"
 APP_ORIGIN = "https://temp.10171017.xyz"
@@ -88,7 +93,7 @@ npx wrangler secret put APP_SECRET
 npx wrangler secret put TX_SECRET
 ```
 
-服务端 SDK `src/1017k.js` 取自 1017K 提交 `c4abf1990a2ea552e8184321233deb059ee02667`。管理页面和所有管理 API 均要求应用角色 `admin`，管理写入及退出操作还要求同源 CSRF 令牌。升级后可删除旧的 `ADMIN_PASSWORD` Secret。
+服务端 SDK `src/1017k.js` 与浏览器账号组件 `src/assets/1017k-ui.js` 均取自 1017K 提交 `c4abf1990a2ea552e8184321233deb059ee02667`。管理页面和所有管理 API 均要求应用角色 `admin`，管理写入及退出操作还要求同源 CSRF 令牌。升级后可删除旧的 `ADMIN_PASSWORD` Secret。前台及后台采用同源 `key1017-account` 组件展示登录入口、头像、用户名、账号菜单和退出选项；退出本应用后进入公开 `/signed-out` 页面。
 
 ### 4. 部署
 
@@ -128,6 +133,8 @@ npx wrangler dev
 | GET | `/` | 公开上传页面 |
 | GET | `/admin` | 管理上传页面 |
 | POST | `/api/upload` | 上传文件（multipart） |
+| GET | `/signed-out` | 本应用退出后的公开页面 |
+| GET | `/assets/1017k-ui.js` | 1017K 浏览器账号组件 |
 | GET | `/auth/login` | 1017K 登录跳转 |
 | GET | `/auth/callback` | 认证中心回调 |
 | GET | `/auth/csrf` | 获取当前会话的 CSRF 令牌 |
@@ -153,6 +160,8 @@ npx wrangler dev
 ├── wrangler.toml
 └── src
     ├── 1017k.js
+    ├── assets
+    │   └── 1017k-ui.js
     └── worker.js
 ```
 
