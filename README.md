@@ -4,7 +4,7 @@
 
 - 前台 `/`：单文件上传，限制 **最多 10 个文件 / 100MB / 最多 7 天 / 最多 10 次下载**
 - 后台 `/admin`：通过 1017K 统一通行证登录并获得本应用 admin 角色后无有效期与次数限制（仍受 CF Free 请求体 100MB 限制）
-- 文件存 R2，元数据存 KV，定时清理过期文件
+- 文件存 R2，管理上传及旧文件元数据存 KV；新公开文件的限额与计数由现有 R2 桶内的条件写入记录维护，定时清理过期文件
 - 纯前端 + 单 Worker，无构建步骤，适合直接绑定 GitHub 仓库部署
 
 ## 功能
@@ -124,7 +124,7 @@ npx wrangler deploy
 npx wrangler dev
 ```
 
-本地认证测试需连接测试认证中心，配置独立应用登记、HTTPS origin、AUTH Service Binding 及 `.dev.vars` 中的两个测试 Secret。公开上传可使用本地 R2/KV 模拟。
+本地认证测试需连接测试认证中心，配置独立应用登记、HTTPS origin、AUTH Service Binding 及 `.dev.vars` 中的两个测试 Secret。公开上传可使用本地 R2/KV 模拟。公开上传凭证使用现有事务密钥派生独立加密密钥；未配置事务密钥时使用现有私有 R2 桶中自动生成的随机密钥，无需新增 Secret、绑定、存储桶或部署步骤。
 
 ## API 简述
 
@@ -132,7 +132,9 @@ npx wrangler dev
 |------|------|------|
 | GET | `/` | 公开上传页面 |
 | GET | `/admin` | 管理上传页面 |
-| POST | `/api/upload` | 上传文件（multipart） |
+| POST | `/api/upload-ticket` | 申请公开上传凭证（JSON） |
+| POST | `/api/upload` | 使用公开上传凭证上传文件（multipart） |
+| POST | `/api/admin/upload` | 管理员上传文件（multipart） |
 | GET | `/signed-out` | 本应用退出后的公开页面 |
 | GET | `/assets/1017k-ui.js` | 1017K 浏览器账号组件 |
 | GET | `/auth/login` | 1017K 登录跳转 |
@@ -145,12 +147,15 @@ npx wrangler dev
 | GET | `/d/:id` | 下载文件 |
 | GET | `/api/info?id=` | 查询文件元信息 |
 
-上传表单字段：
+公开上传：
 
-- `file`：文件
-- `days`：有效天数
-- `maxDownloads`：最大下载次数
-- `admin=1`：请求管理上传，需要有效的 1017K admin 会话及 `X-CSRF-Token` 请求头
+1. 向 `/api/upload-ticket` 提交 JSON `{"size": 文件字节数, "days": 7, "maxDownloads": 10}`。服务端验证实际配置允许的选项并生成短期、不透明、一次性凭证。
+2. 向 `/api/upload` 发送 `multipart/form-data`，表单只需包含一个 `file`；请求头 `X-Upload-Ticket` 使用上一步返回的 `ticket`。
+3. Worker 再次校验凭证、文件真实大小和公开文件名额。上传失败可重新申请凭证后重试。
+
+管理员上传仍使用 1017K 管理员会话和 `X-CSRF-Token` 请求头，提交 `file`、`days` 与 `maxDownloads`（0 表示不限）。原 `/api/upload` 的 `admin=1` 管理员调用在通过同样鉴权后仍可使用。
+
+公开名额通过现有 R2 桶中的 `_upload/slots/` 记录原子预留，防止同时上传时重复占用名额。一次性凭证的使用状态位于 `_upload/used/`，过期记录由现有定时任务清理。现有文件及其分享链接继续使用原有 KV/R2 数据，新的公开文件与计数记录使用同一个 R2 桶。限制仍由 `wrangler.toml` 中原有变量控制。
 
 ## 目录结构
 
@@ -162,6 +167,10 @@ npx wrangler dev
     ├── 1017k.js
     ├── assets
     │   └── 1017k-ui.js
+    ├── ui.js
+    ├── ui-shared.js
+    ├── upload-policy.js
+    ├── public-upload-guard.js
     └── worker.js
 ```
 
