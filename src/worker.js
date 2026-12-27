@@ -8,13 +8,6 @@ import {
 
 import { PublicUploadGuard } from "./public-upload-guard.js";
 
-const ADMIN_PERMISSIONS = {
-  list: 'files.list',
-  upload: 'files.upload.unlimited',
-  update: 'files.update',
-  delete: 'files.delete',
-};
-
 function uploadConfig(env, admin = false) {
   return { admin, ...publicLimits(env) };
 }
@@ -34,25 +27,17 @@ function authUnavailable() {
   return json({ error: '1017K 认证服务暂不可用' }, 503);
 }
 
-async function requireAdmin(request, env, permission, mode = 'api') {
+async function requireAdmin(request, env, mode = 'api') {
   try {
     const key = create1017Key(env);
-    const guard = await key.requireUser(request, {
-      role: 'admin', mode, ...(permission ? { permission } : {}),
-    });
-    if (!guard.ok) return guard;
+    const guard = await key.requireUser(request, { role: 'admin', permission: 'admin', mode });
+    if (!guard.ok) return guard.response;
     if (request.method !== 'GET' && !(await key.verifyCsrf(request))) {
-      return { response: key.errorResponse(new AuthError('forbidden')) };
+      return key.errorResponse(new AuthError('forbidden'));
     }
-    const access = Object.fromEntries(Object.entries(ADMIN_PERMISSIONS).map(
-      ([action, name]) => [action, key.hasPermission(guard.user, name)]
-    ));
-    if (!Object.values(access).some(Boolean)) {
-      return { response: key.errorResponse(new AuthError('forbidden')) };
-    }
-    return { response: null, access };
+    return null;
   } catch {
-    return { response: authUnavailable() };
+    return authUnavailable();
   }
 }
 
@@ -101,12 +86,12 @@ export default {
       });
     }
     if (path === '/admin' && request.method === 'GET') {
-      const { response, access } = await requireAdmin(request, env, undefined, 'page');
+      const response = await requireAdmin(request, env, 'page');
       if (response?.status === 403) {
-        return pageError('没有管理权限', '请联系管理员授予相应的文件管理权限，或返回首页进行普通上传。', 403);
+        return pageError('没有管理权限', '请联系管理员授予 admin 权限，或返回首页进行普通上传。', 403);
       }
       if (response) return response;
-      return new Response(getAdminHTML({ ...uploadConfig(env, true), access }), {
+      return new Response(getAdminHTML(uploadConfig(env, true)), {
         headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
       });
     }
@@ -123,7 +108,7 @@ export default {
       // Existing authenticated admin API clients can still use this route.
       // Only a valid admin session and same-origin CSRF permit admin handling.
       if (request.headers.has('X-CSRF-Token') && !request.headers.has('X-Upload-Ticket')) {
-        const { response } = await requireAdmin(request, env, ADMIN_PERMISSIONS.upload);
+        const response = await requireAdmin(request, env);
         if (response) return response;
         return handleAdminUpload(request, env);
       }
@@ -131,23 +116,23 @@ export default {
     }
 
     if (path === '/api/admin/upload' && request.method === 'POST') {
-      const { response } = await requireAdmin(request, env, ADMIN_PERMISSIONS.upload);
+      const response = await requireAdmin(request, env);
       if (response) return response;
       return handleAdminUpload(request, env);
     }
 
     if (path === '/api/admin/list' && request.method === 'GET') {
-      const { response } = await requireAdmin(request, env, ADMIN_PERMISSIONS.list);
+      const response = await requireAdmin(request, env);
       if (response) return response;
       return handleAdminList(request, env);
     }
     if (path === '/api/admin/delete' && request.method === 'POST') {
-      const { response } = await requireAdmin(request, env, ADMIN_PERMISSIONS.delete);
+      const response = await requireAdmin(request, env);
       if (response) return response;
       return handleAdminDelete(request, env);
     }
     if (path === '/api/admin/update' && request.method === 'POST') {
-      const { response } = await requireAdmin(request, env, ADMIN_PERMISSIONS.update);
+      const response = await requireAdmin(request, env);
       if (response) return response;
       return handleAdminUpdate(request, env);
     }

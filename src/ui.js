@@ -52,19 +52,17 @@ export function getSignedOutHTML() {
 }
 
 export function getAdminHTML(config) {
-  const { access } = config;
   const content = `<main>
     <div class="heading-row">
-      <section class="intro"><h1>文件管理</h1><p>已获授权的管理功能可在此使用。</p></section>
-      <button type="button" class="primary" id="create" ${access.upload ? '' : 'hidden'}>＋ 上传文件</button>
+      <section class="intro"><h1>文件管理</h1><p>查看分享文件、下载次数和有效期。</p></section>
+      <button type="button" class="primary" id="create">＋ 上传文件</button>
     </div>
-    ${access.list ? '' : '<p class="notice">当前账号没有查看文件列表的权限。</p>'}
-    <div class="toolbar" ${access.list ? '' : 'hidden'}>
+    <div class="toolbar">
       <input class="search" type="search" id="search" aria-label="搜索文件" placeholder="搜索文件名或分享 ID">
       <div class="actions"><span class="hint" id="count" role="status">正在加载…</span><button class="ghost" type="button" id="refresh">刷新</button></div>
     </div>
     <div id="listError" class="error" role="alert" hidden></div>
-    <section class="card list-card" aria-label="分享文件列表" ${access.list ? '' : 'hidden'}>
+    <section class="card list-card" aria-label="分享文件列表">
       <div class="list-head" aria-hidden="true"><span>文件 / 大小</span><span>下载次数</span><span>有效期</span><span>操作</span></div>
       <div id="list"><div class="empty">正在加载文件…</div></div>
     </section>
@@ -231,7 +229,7 @@ function adminClient(createUI, initializeUpload, formatSize, config) {
       $('closeUpload').disabled = busy;
       uploadDialog.oncancel = event => { if (busy) event.preventDefault(); };
     },
-    onSuccess: () => { if (config.access.list) refresh(); }
+    onSuccess: () => { refresh(); }
   }, formatSize);
 
   function render() {
@@ -258,16 +256,18 @@ function adminClient(createUI, initializeUpload, formatSize, config) {
       const validity = metric('有效期', date(file.expiresAt));
       validity.append(element('div', 'status' + (exhausted || expired ? ' invalid' : ''), expired ? '已过期' : exhausted ? '次数用尽' : '有效'));
       const actions = element('div', 'actions');
-      actions.append(button('复制', 'secondary', () => copy(file.url)));
-      if (config.access.update) actions.append(button('编辑', 'ghost', () => openEditor(file)));
-      if (config.access.delete) actions.append(button('删除', 'danger', () => {
-        deleteDialog('删除「' + file.filename + '」后，已分享的下载链接将无法使用。', async () => {
-          await post('/api/admin/delete', { id: file.id }, true);
-          files = files.filter(item => item.id !== file.id);
-          render();
-          await refresh();
-        });
-      }));
+      actions.append(
+        button('复制', 'secondary', () => copy(file.url)),
+        button('编辑', 'ghost', () => openEditor(file)),
+        button('删除', 'danger', () => {
+          deleteDialog('删除「' + file.filename + '」后，已分享的下载链接将无法使用。', async () => {
+            await post('/api/admin/delete', { id: file.id }, true);
+            files = files.filter(item => item.id !== file.id);
+            render();
+            await refresh();
+          });
+        })
+      );
       record.append(identity, downloads, validity, actions);
       list.append(record);
     }
@@ -340,6 +340,6 @@ function adminClient(createUI, initializeUpload, formatSize, config) {
   $('closeUpload').onclick = () => uploadDialog.close();
   $('search').oninput = render;
   $('refresh').onclick = refresh;
-  if (config.access.list) refresh();
+  refresh();
 }
 
