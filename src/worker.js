@@ -8,6 +8,13 @@ import {
 
 import { PublicUploadGuard } from "./public-upload-guard.js";
 
+const ADMIN_PERMISSIONS = {
+  list: 'files.list',
+  upload: 'files.upload.unlimited',
+  update: 'files.update',
+  delete: 'files.delete',
+};
+
 function uploadConfig(env, admin = false) {
   return { admin, ...publicLimits(env) };
 }
@@ -27,17 +34,25 @@ function authUnavailable() {
   return json({ error: '1017K 认证服务暂不可用' }, 503);
 }
 
-async function requireAdmin(request, env, mode = 'api') {
+async function requireAdmin(request, env, permission, mode = 'api') {
   try {
     const key = create1017Key(env);
-    const guard = await key.requireUser(request, { role: 'admin', mode });
-    if (!guard.ok) return guard.response;
+    const guard = await key.requireUser(request, {
+      role: 'admin', mode, ...(permission ? { permission } : {}),
+    });
+    if (!guard.ok) return guard;
     if (request.method !== 'GET' && !(await key.verifyCsrf(request))) {
-      return key.errorResponse(new AuthError('forbidden'));
+      return { response: key.errorResponse(new AuthError('forbidden')) };
     }
-    return null;
+    const access = Object.fromEntries(Object.entries(ADMIN_PERMISSIONS).map(
+      ([action, name]) => [action, key.hasPermission(guard.user, name)]
+    ));
+    if (!Object.values(access).some(Boolean)) {
+      return { response: key.errorResponse(new AuthError('forbidden')) };
+    }
+    return { response: null, access };
   } catch {
-    return authUnavailable();
+    return { response: authUnavailable() };
   }
 }
 
@@ -86,9 +101,12 @@ export default {
       });
     }
     if (path === '/admin' && request.method === 'GET') {
-      const denied = await requireAdmin(request, env, 'page');
-      if (denied) return denied;
-      return new Response(getAdminHTML(uploadConfig(env, true)), {
+      const { response, access } = await requireAdmin(request, env, undefined, 'page');
+      if (response?.status === 403) {
+        return pageError('没有管理权限', '请联系管理员授予相应的文件管理权限，或返回首页进行普通上传。', 403);
+      }
+      if (response) return response;
+      return new Response(getAdminHTML({ ...uploadConfig(env, true), access }), {
         headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
       });
     }
@@ -105,32 +123,32 @@ export default {
       // Existing authenticated admin API clients can still use this route.
       // Only a valid admin session and same-origin CSRF permit admin handling.
       if (request.headers.has('X-CSRF-Token') && !request.headers.has('X-Upload-Ticket')) {
-        const denied = await requireAdmin(request, env);
-        if (denied) return denied;
+        const { response } = await requireAdmin(request, env, ADMIN_PERMISSIONS.upload);
+        if (response) return response;
         return handleAdminUpload(request, env);
       }
       return handlePublicUpload(request, env);
     }
 
     if (path === '/api/admin/upload' && request.method === 'POST') {
-      const denied = await requireAdmin(request, env);
-      if (denied) return denied;
+      const { response } = await requireAdmin(request, env, ADMIN_PERMISSIONS.upload);
+      if (response) return response;
       return handleAdminUpload(request, env);
     }
 
     if (path === '/api/admin/list' && request.method === 'GET') {
-      const denied = await requireAdmin(request, env);
-      if (denied) return denied;
+      const { response } = await requireAdmin(request, env, ADMIN_PERMISSIONS.list);
+      if (response) return response;
       return handleAdminList(request, env);
     }
     if (path === '/api/admin/delete' && request.method === 'POST') {
-      const denied = await requireAdmin(request, env);
-      if (denied) return denied;
+      const { response } = await requireAdmin(request, env, ADMIN_PERMISSIONS.delete);
+      if (response) return response;
       return handleAdminDelete(request, env);
     }
     if (path === '/api/admin/update' && request.method === 'POST') {
-      const denied = await requireAdmin(request, env);
-      if (denied) return denied;
+      const { response } = await requireAdmin(request, env, ADMIN_PERMISSIONS.update);
+      if (response) return response;
       return handleAdminUpdate(request, env);
     }
     if (path === '/api/info' && request.method === 'GET') {
@@ -347,7 +365,7 @@ async function handleAdminUpdate(request, env) {
   }
 }
 
-function downloadError(title, message, status) {
+function pageError(title, message, status) {
   return new Response(getUnavailableHTML(title, message), {
     status,
     headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
@@ -355,10 +373,10 @@ function downloadError(title, message, status) {
 }
 
 async function handleDownload(env, id) {
-  if (!validId(id)) return downloadError('无效的分享地址', '请检查下载链接是否完整。', 400);
+  if (!validId(id)) return pageError('无效的分享地址', '请检查下载链接是否完整。', 400);
   const guard = quota(env);
   const meta = await getFile(env, id);
-  if (!meta) return downloadError('链接已失效', '文件不存在或已被删除，请联系分享者。', 404);
+  if (!meta) return pageError('链接已失效', '文件不存在或已被删除，请联系分享者。', 404);
 
   const managed = !!meta.storageKey;
   if (meta.expiresAt && Date.parse(meta.expiresAt) <= Date.now()) {
@@ -368,7 +386,7 @@ async function handleDownload(env, id) {
     } else {
       await guard.removeUnavailable(id);
     }
-    return downloadError('链接已过期', '该文件已超过设定的有效期，请联系分享者。', 410);
+    return pageError('链接已过期', '该文件已超过设定的有效期，请联系分享者。', 410);
   }
   if (meta.maxDownloads > 0 && meta.downloads >= meta.maxDownloads) {
     if (!managed) {
@@ -377,14 +395,14 @@ async function handleDownload(env, id) {
     } else {
       await guard.removeUnavailable(id);
     }
-    return downloadError('下载次数已用尽', '请联系分享者获取新的下载链接。', 410);
+    return pageError('下载次数已用尽', '请联系分享者获取新的下载链接。', 410);
   }
 
   const obj = await env.BUCKET.get(meta.storageKey || 'files/' + id);
   if (!obj) {
     if (!managed) await env.FILES.delete('file:' + id);
     else await guard.deleteFile(id);
-    return downloadError('文件不存在', '请联系分享者重新上传文件。', 404);
+    return pageError('文件不存在', '请联系分享者重新上传文件。', 404);
   }
 
   if (!managed) {
@@ -394,7 +412,7 @@ async function handleDownload(env, id) {
     const consumed = await guard.consumeDownload(id);
     if (!consumed.ok) {
       await obj.body.cancel();
-      return downloadError(consumed.error, '请联系分享者获取新的下载链接。', consumed.status);
+      return pageError(consumed.error, '请联系分享者获取新的下载链接。', consumed.status);
     }
   }
 

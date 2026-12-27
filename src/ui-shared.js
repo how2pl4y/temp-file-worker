@@ -165,7 +165,7 @@ export function page({ name, mark, title, admin = false, signedOut = false, cont
     <a href="/" ${!admin && !signedOut ? 'aria-current="page"' : ''}>首页</a>
     <a href="/admin" ${admin ? 'aria-current="page"' : ''}>管理后台</a>
   </nav>
-  ${signedOut ? '' : '<key1017-account label="登录" return-to="/admin"></key1017-account>'}
+  ${signedOut ? '' : '<key1017-account label="登录" return-to="' + (admin ? '/admin' : '/') + '"></key1017-account>'}
 </header>
 ${content}
 <div class="toast" id="toast" role="status" hidden></div>
@@ -196,8 +196,8 @@ export function unavailable(name, mark, title, message) {
 }
 export function signedOut(name, mark) {
   return page({ name, mark, title: '已退出登录', signedOut: true, content: `<main class="public"><section class="card center">
-    <h1>已退出登录</h1><p class="notice">您可以继续使用公开的分享功能，或重新登录管理后台。</p>
-    <div class="actions"><a href="/" class="button ghost">返回首页</a><key1017-login-button return-to="/admin" label="重新登录"></key1017-login-button></div>
+    <h1>已退出登录</h1><p class="notice">您可以继续使用公开的分享功能，或重新登录账号。</p>
+    <div class="actions"><a href="/" class="button ghost">返回首页</a><key1017-login-button return-to="/" label="重新登录"></key1017-login-button></div>
   </section></main>` });
 }
 
