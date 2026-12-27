@@ -27,11 +27,15 @@ function authUnavailable() {
   return json({ error: '1017K 认证服务暂不可用' }, 503);
 }
 
-async function requireAdmin(request, env, mode = 'api') {
+async function requireAccess(request, env, roles, mode = 'api') {
   try {
     const key = create1017Key(env);
-    const guard = await key.requireUser(request, { role: 'admin', permission: 'admin', mode });
+    const guard = await key.requireUser(request, { mode });
     if (!guard.ok) return guard.response;
+    const { user } = guard;
+    if (!roles.includes(user.role) || !key.hasPermission(user, user.role)) {
+      return key.errorResponse(new AuthError('forbidden'));
+    }
     if (request.method !== 'GET' && !(await key.verifyCsrf(request))) {
       return key.errorResponse(new AuthError('forbidden'));
     }
@@ -39,6 +43,14 @@ async function requireAdmin(request, env, mode = 'api') {
   } catch {
     return authUnavailable();
   }
+}
+
+function requireAdmin(request, env, mode = 'api') {
+  return requireAccess(request, env, ['admin'], mode);
+}
+
+function requireUploader(request, env) {
+  return requireAccess(request, env, ['user', 'admin']);
 }
 
 export default {
@@ -81,14 +93,16 @@ export default {
       });
     }
     if (path === '/' || path === '') {
-      return new Response(getPublicHTML(uploadConfig(env)), {
+      const denied = await requireUploader(request, env);
+      return new Response(getPublicHTML(uploadConfig(env), denied?.status), {
+        status: denied?.status === 503 ? 503 : 200,
         headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
       });
     }
     if (path === '/admin' && request.method === 'GET') {
       const response = await requireAdmin(request, env, 'page');
       if (response?.status === 403) {
-        return pageError('没有管理权限', '请联系管理员授予 admin 权限，或返回首页进行普通上传。', 403);
+        return pageError('没有管理权限', '请联系管理员授予 admin 权限。', 403);
       }
       if (response) return response;
       return new Response(getAdminHTML(uploadConfig(env, true)), {
@@ -101,6 +115,8 @@ export default {
     }
 
     if (path === '/api/upload-ticket' && request.method === 'POST') {
+      const denied = await requireUploader(request, env);
+      if (denied) return denied;
       return handleTicket(request, env);
     }
 
@@ -112,6 +128,8 @@ export default {
         if (response) return response;
         return handleAdminUpload(request, env);
       }
+      const denied = await requireUploader(request, env);
+      if (denied) return denied;
       return handlePublicUpload(request, env);
     }
 

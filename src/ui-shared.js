@@ -196,7 +196,7 @@ export function unavailable(name, mark, title, message) {
 }
 export function signedOut(name, mark) {
   return page({ name, mark, title: '已退出登录', signedOut: true, content: `<main class="public"><section class="card center">
-    <h1>已退出登录</h1><p class="notice">您可以继续使用公开的分享功能，或重新登录账号。</p>
+    <h1>已退出登录</h1><p class="notice">您可以通过有效分享链接下载文件，重新登录后可按授权上传。</p>
     <div class="actions"><a href="/" class="button ghost">返回首页</a><key1017-login-button return-to="/" label="重新登录"></key1017-login-button></div>
   </section></main>` });
 }

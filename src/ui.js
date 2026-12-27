@@ -34,7 +34,23 @@ function uploadMarkup({ admin, maxSize, maxDays, maxDownloads }) {
   ${resultMarkup('uploadResult')}`;
 }
 
-export function getPublicHTML(config) {
+export function getPublicHTML(config, deniedStatus) {
+  if (deniedStatus) {
+    const message = deniedStatus === 401
+      ? '请登录 1017K 账号后上传文件。'
+      : deniedStatus === 403
+        ? '当前账号没有上传权限，请联系管理员授予 user 或 admin 权限。'
+        : '认证服务暂不可用，请稍后刷新页面。';
+    const login = deniedStatus === 401
+      ? '<div class="actions"><key1017-login-button return-to="/" label="登录"></key1017-login-button></div>'
+      : '';
+    const content = `<main class="public"><section class="card center">
+      <h1>分享临时文件</h1><p class="notice">${message}</p>
+      ${login}
+      <p class="hint">持有有效分享链接的访客可以直接下载文件。</p>
+    </section></main>`;
+    return page({ name, mark, title: '分享临时文件', content });
+  }
   const content = `<main class="public">
     <section class="intro"><h1>分享临时文件</h1><p>上传文件，即可生成可以复制和分享的下载链接。</p></section>
     <section class="card">${uploadMarkup(config)}</section>
@@ -177,12 +193,12 @@ function uploadClient(ui, config, callbacks, sizeFormatter) {
         fd.append('days', days);
         fd.append('maxDownloads', downloads);
         xhr.open('POST', '/api/admin/upload');
-        xhr.setRequestHeader('X-CSRF-Token', await csrfToken());
       } else {
-        const { ticket } = await post('/api/upload-ticket', { size: file.size, days, maxDownloads: downloads });
+        const { ticket } = await post('/api/upload-ticket', { size: file.size, days, maxDownloads: downloads }, true);
         xhr.open('POST', '/api/upload');
         xhr.setRequestHeader('X-Upload-Ticket', ticket);
       }
+      xhr.setRequestHeader('X-CSRF-Token', await csrfToken());
       xhr.upload.onprogress = event => {
         if (!event.lengthComputable) return;
         progress.value = Math.round(event.loaded / event.total * 100);

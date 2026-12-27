@@ -2,14 +2,15 @@
 
 基于 **Cloudflare Workers + R2 + KV** 的轻量临时文件分享服务。
 
-- 前台 `/`：单文件上传，限制 **最多 10 个文件 / 100MB / 最多 7 天 / 最多 10 次下载**
+- 前台 `/`：登录并取得 user 或 admin 权限后可单文件上传，限制 **最多 10 个文件 / 100MB / 最多 7 天 / 最多 10 次下载**
 - 后台 `/admin`：通过 1017K 登录，获得本应用 admin 角色及 admin 权限后可管理全部文件，管理上传无有效期与次数限制（仍受 CF Free 请求体 100MB 限制）
+- 访客无需登录即可通过有效分享链接下载文件，上传需登录并获得授权。
 - 文件存 R2，管理上传及旧文件元数据存 KV；新公开文件的限额与计数由现有 R2 桶内的条件写入记录维护，定时清理过期文件
 - 纯前端 + 单 Worker，无构建步骤，适合直接绑定 GitHub 仓库部署
 
 ## 功能
 
-| 功能 | 公开上传 | 管理上传 |
+| 功能 | 普通上传 | 管理上传 |
 |------|----------|----------|
 | 单文件大小 | ≤ 100 MB | ≤ 100 MB（CF Free 限制） |
 | 有效期 | 1–7 天 | 任意天数，0 = 永不过期 |
@@ -93,19 +94,19 @@ npx wrangler secret put APP_SECRET
 npx wrangler secret put TX_SECRET
 ```
 
-服务端 SDK `src/1017k.js` 与浏览器账号组件 `src/assets/1017k-ui.js` 均取自 1017K 提交 `c4abf1990a2ea552e8184321233deb059ee02667`。管理页面和所有管理 API 均要求应用角色 `admin` 和应用权限 `admin`，管理写入及退出操作还要求同源 CSRF 令牌。升级后可删除旧的 `ADMIN_PASSWORD` Secret。前台及后台采用同源 `key1017-account` 组件展示登录入口、头像、用户名、账号菜单和退出选项；退出本应用后进入公开 `/signed-out` 页面。
+服务端 SDK `src/1017k.js` 与浏览器账号组件 `src/assets/1017k-ui.js` 均取自 1017K 提交 `c4abf1990a2ea552e8184321233deb059ee02667`。管理页面和所有管理 API 均要求应用角色 `admin` 和应用权限 `admin`，普通上传、管理写入及退出操作还要求同源 CSRF 令牌。升级后可删除旧的 `ADMIN_PASSWORD` Secret。前台及后台采用同源 `key1017-account` 组件展示登录入口、头像、用户名、账号菜单和退出选项；退出本应用后进入公开 `/signed-out` 页面。
 
 #### 角色与权限
 
-1017K 中只使用三种授权等级。在服务管理 → 临时文件分享 → 授予或更新用户权限中，角色和应用权限填写同一个值。
+1017K 中只使用三种授权等级。在服务管理 → 临时文件分享 → 授予或更新用户权限中，管理员和普通用户的角色与应用权限填写同一值，访客权限留空。
 
 | 应用角色 | 应用权限 | 可执行操作 |
 |------|------|------|
 | `admin` | `admin` | 查看、编辑、删除全部文件；管理上传可设置永久有效及不限下载次数 |
-| `user` | `user` | 登录账号，按公开限额上传和下载分享文件 |
-| `guest` | `guest` | 按公开限额上传和下载分享文件（匿名访客无需在 1017K 登记） |
+| `user` | `user` | 登录账号，按普通限额上传和下载分享文件 |
+| `guest` | 留空 | 通过有效分享链接下载文件（匿名访客无需在 1017K 登记） |
 
-普通用户和访客均可在首页上传，持有分享链接即可下载。管理页面和所有管理 API 都独立验证 `admin` 角色及 `admin` 权限。
+首页的上传表单、上传凭证申请和上传接口均要求已登录账号的 `user` 或 `admin` 角色和对应权限，写入请求需通过同源 CSRF 校验。持有有效分享链接的访客仍可直接下载。管理页面和所有管理 API 都独立验证 `admin` 角色及 `admin` 权限。
 从旧的 `files.*` 权限升级时，先为原有完整管理员添加 `admin` 权限，部署后将其权限改为单独的 `admin`。
 
 ### 4. 部署
@@ -137,16 +138,16 @@ npx wrangler deploy
 npx wrangler dev
 ```
 
-本地认证测试需连接测试认证中心，配置独立应用登记、HTTPS origin、AUTH Service Binding 及 `.dev.vars` 中的两个测试 Secret。公开上传可使用本地 R2/KV 模拟。公开上传凭证使用现有事务密钥派生独立加密密钥；未配置事务密钥时使用现有私有 R2 桶中自动生成的随机密钥，无需新增 Secret、绑定、存储桶或部署步骤。
+本地认证测试需连接测试认证中心，配置独立应用登记、HTTPS origin、AUTH Service Binding 及 `.dev.vars` 中的两个测试 Secret。普通上传同样需要测试认证会话，也可使用本地 R2/KV 模拟存储。公开上传凭证使用现有事务密钥派生独立加密密钥；未配置事务密钥时使用现有私有 R2 桶中自动生成的随机密钥，无需新增 Secret、绑定、存储桶或部署步骤。
 
 ## API 简述
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| GET | `/` | 公开上传页面 |
+| GET | `/` | 登录入口或普通上传页面 |
 | GET | `/admin` | 管理上传页面 |
-| POST | `/api/upload-ticket` | 申请公开上传凭证（JSON） |
-| POST | `/api/upload` | 使用公开上传凭证上传文件（multipart） |
+| POST | `/api/upload-ticket` | 申请普通上传凭证（JSON，需登录） |
+| POST | `/api/upload` | 使用普通上传凭证上传文件（multipart，需登录） |
 | POST | `/api/admin/upload` | 管理员上传文件（multipart） |
 | GET | `/signed-out` | 本应用退出后的公开页面 |
 | GET | `/assets/1017k-ui.js` | 1017K 浏览器账号组件 |
@@ -160,11 +161,11 @@ npx wrangler dev
 | GET | `/d/:id` | 下载文件 |
 | GET | `/api/info?id=` | 查询文件元信息 |
 
-公开上传：
+普通上传（要求 `user` 或 `admin` 角色及对应权限）：
 
-1. 向 `/api/upload-ticket` 提交 JSON `{"size": 文件字节数, "days": 7, "maxDownloads": 10}`。服务端验证实际配置允许的选项并生成短期、不透明、一次性凭证。
-2. 向 `/api/upload` 发送 `multipart/form-data`，表单只需包含一个 `file`；请求头 `X-Upload-Ticket` 使用上一步返回的 `ticket`。
-3. Worker 再次校验凭证、文件真实大小和公开文件名额。上传失败可重新申请凭证后重试。
+1. 登录，从 `/auth/csrf` 获取令牌，通过 `X-CSRF-Token` 请求头和同源会话向 `/api/upload-ticket` 提交 JSON `{"size": 文件字节数, "days": 7, "maxDownloads": 10}`。服务端验证实际配置允许的选项并生成短期、不透明、一次性凭证。
+2. 向 `/api/upload` 发送 `multipart/form-data`，表单只需包含一个 `file`；请求头 `X-Upload-Ticket` 使用上一步返回的 `ticket`，同时提交 `X-CSRF-Token`。
+3. Worker 再次校验账号权限、CSRF、凭证、文件真实大小和普通文件名额。上传失败可重新申请凭证后重试。
 
 管理员上传使用带有 `admin` 权限的 1017K 管理员会话和 `X-CSRF-Token` 请求头，提交 `file`、`days` 与 `maxDownloads`（0 表示不限）。原 `/api/upload` 的 `admin=1` 管理员调用在通过同样鉴权后仍可使用。
 
